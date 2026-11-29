@@ -6,188 +6,216 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Collapse,
   Divider,
   IconButton,
-  List,
-  ListItem,
   Stack,
   Typography,
 } from "@mui/material";
-import type { PlannedSession, TrainingPlan, TrainingWeek } from "@/types/training";
-import { getActivePlan, upsertPlan } from "@/lib/training/trainingService";
-import { getAvgCycleLength } from "@/lib/supabase/queries/cycles";
-import { getBlockTransitionMessage, getCycleBlockWeekInfo } from "@/lib/training/getCycleBlockWeek";
+import {
+  ACTIVITY_OPTIONS,
+  type ActivityType,
+  type FlexDay,
+  type FlexPlan,
+  type PlannedSession,
+} from "@/types/training";
+import {
+  DEFAULT_FLEX_PLAN,
+  getFlexPlan,
+  saveFlexPlan,
+} from "@/lib/training/flexScheduleService";
+import {
+  getCycleBlockWeekInfo,
+  getBlockTransitionMessage,
+} from "@/lib/training/getCycleBlockWeek";
+import { computeCycleDay, daysUntilNextPhase, getNextPhaseLabel } from "@/lib/cycle/phaseCalculator";
 import { useEffect, useState } from "react";
 
+import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import AISuggestionPanel from "@/components/training/AISuggestionPanel";
 import ArrowBackIosNewRoundedIcon from "@mui/icons-material/ArrowBackIosNewRounded";
 import ArrowForwardIosRoundedIcon from "@mui/icons-material/ArrowForwardIosRounded";
+import AutoAwesomeRoundedIcon from "@mui/icons-material/AutoAwesomeRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import SessionOutcomeLogger from "@/components/training/SessionOutcomeLogger";
 import type { CyclePhase } from "@/types/training";
-import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import Link from "next/link";
-import { computeCycleDay, daysUntilNextPhase, getNextPhaseLabel } from "@/lib/cycle/phaseCalculator";
 import { createClient } from "@/lib/supabase/client";
-import { cycleBlockPlan } from "@/lib/training/seedData";
 import { formatWeekRange } from "@/lib/training/formatWeekRange";
+import { getAvgCycleLength } from "@/lib/supabase/queries/cycles";
 import { useRouter } from "next/navigation";
 
 const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
-type PastOutcome = {
-  status: "completed" | "modified" | "skipped";
-  note: string | null;
-  streak: number; // consecutive cycles with the same status
-};
-type PastPatterns = Record<number, PastOutcome>; // keyed by dayOfWeek
-
-const patternMsg = (p: PastOutcome): string | null => {
-  if (p.status === "completed") return null; // expected, not worth surfacing
-  const prefix = p.streak >= 2 ? `Last ${p.streak} cycles` : "Last cycle";
-  if (p.status === "skipped") return `${prefix}: skipped`;
-  if (p.status === "modified") return p.note ? `${prefix}: ${p.note}` : `${prefix}: modified`;
-  return null;
+const buildSession = (day: FlexDay): PlannedSession => {
+  const labels = day.activities
+    .map((a) => ACTIVITY_OPTIONS.find((o) => o.type === a)?.label ?? a)
+    .join(" + ");
+  return {
+    dayOfWeek: day.dayOfWeek,
+    type: (day.activities[0] as PlannedSession["type"]) ?? "rest",
+    label: labels || "Rest",
+  };
 };
 
-const BLOCK_SESSION_COLORS: Record<string, string> = {
-  physio: "success.main",
-  resistance: "secondary.main",
-  pilates: "warning.dark",
-  run: "primary.main",
-  yoga: "success.light",
-  heavy: "secondary.dark",
-  tempo: "warning.main",
-  unilateral: "info.main",
-  rest: "text.disabled",
-};
-
-interface BlockDayCardProps {
-  session: PlannedSession;
+interface DayCardProps {
+  day: FlexDay;
   isToday: boolean;
+  isSunday: boolean;
   cyclePhase?: CyclePhase;
   cycleDay?: number;
-  showLogger?: boolean;
-  blockWeek?: number;
-  pastPattern?: PastOutcome;
+  blockWeek: 1 | 2 | 3 | 4;
+  addingDay: number | null;
+  onTogglePicker: (dow: number) => void;
+  onAddActivity: (dow: number, type: ActivityType) => void;
+  onRemoveActivity: (dow: number, type: ActivityType) => void;
 }
 
-const BlockDayCard = ({ session, isToday, cyclePhase, cycleDay, showLogger, blockWeek, pastPattern }: BlockDayCardProps) => {
-  const [open, setOpen] = useState(isToday);
+const DayCard = ({
+  day,
+  isToday,
+  isSunday,
+  cyclePhase,
+  cycleDay,
+  blockWeek,
+  addingDay,
+  onTogglePicker,
+  onAddActivity,
+  onRemoveActivity,
+}: DayCardProps) => {
   const [showAi, setShowAi] = useState(false);
-  const dotColor = BLOCK_SESSION_COLORS[session.type] ?? "text.secondary";
-  const dayName = DOW_NAMES[session.dayOfWeek];
+  const isPickerOpen = addingDay === day.dayOfWeek;
+  const dayName = DOW_NAMES[day.dayOfWeek];
 
   return (
     <Box
       sx={{
         borderRadius: 3,
         border: "1.5px solid",
-        borderColor: isToday ? dotColor : "divider",
+        borderColor: isToday ? "primary.main" : "divider",
         bgcolor: isToday ? "action.hover" : "background.paper",
         overflow: "hidden",
+        p: 2,
       }}
     >
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        px={2}
-        py={1.5}
-        onClick={() => session.exercises?.length && setOpen((o) => !o)}
-        sx={{ cursor: session.exercises?.length ? "pointer" : "default" }}
-      >
-        <Stack direction="row" alignItems="center" gap={1.25}>
-          <Box sx={{ width: 9, height: 9, borderRadius: "50%", bgcolor: dotColor, flexShrink: 0 }} />
-          <Box>
-            <Stack direction="row" alignItems="center" gap={1}>
-              <Typography variant="subtitle2" fontWeight={600}>
-                {dayName}
-              </Typography>
-              {isToday && (
-                <Chip
-                  label="Today"
-                  size="small"
-                  sx={{ fontSize: "0.65rem", height: 18, bgcolor: dotColor, color: "background.paper" }}
-                />
-              )}
-              {session.isOptional && (
-                <Typography variant="caption" color="text.disabled">optional</Typography>
-              )}
-            </Stack>
-            <Typography variant="body2" color="text.secondary">
-              {session.label}
-            </Typography>
-          </Box>
-        </Stack>
-
-        {session.exercises?.length ? (
-          <ExpandMoreRoundedIcon
-            fontSize="small"
-            sx={{
-              color: "text.disabled",
-              transform: open ? "rotate(180deg)" : "rotate(0deg)",
-              transition: "transform 0.2s",
-            }}
+      <Stack direction="row" alignItems="center" gap={1} mb={day.activities.length > 0 ? 1.25 : 0}>
+        <Typography variant="subtitle2" fontWeight={600}>{dayName}</Typography>
+        {isToday && (
+          <Chip
+            label="Today"
+            size="small"
+            sx={{ fontSize: "0.65rem", height: 18, bgcolor: "primary.main", color: "background.paper" }}
           />
-        ) : null}
+        )}
+        {isSunday && (
+          <LockRoundedIcon sx={{ fontSize: 14, color: "text.disabled", ml: 0.25 }} />
+        )}
       </Stack>
 
-      {isToday && (
-        <Box px={2} pb={1.5}>
-          <Stack direction="row" gap={1}>
+      {day.activities.length > 0 && (
+        <Stack direction="row" flexWrap="wrap" gap={0.75} mb={1}>
+          {day.activities.map((actType) => {
+            const opt = ACTIVITY_OPTIONS.find((o) => o.type === actType);
+            if (!opt) return null;
+            return (
+              <Chip
+                key={actType}
+                label={opt.label}
+                size="small"
+                onDelete={isSunday ? undefined : () => onRemoveActivity(day.dayOfWeek, actType)}
+                deleteIcon={<CloseRoundedIcon sx={{ fontSize: "14px !important" }} />}
+                sx={{
+                  fontSize: "0.75rem",
+                  bgcolor: `${opt.color}22`,
+                  borderColor: opt.color,
+                  border: "1px solid",
+                  color: opt.color,
+                  "& .MuiChip-deleteIcon": { color: opt.color },
+                }}
+              />
+            );
+          })}
+        </Stack>
+      )}
+
+      {!isSunday && (
+        <>
+          {isPickerOpen ? (
+            <Stack direction="row" flexWrap="wrap" gap={0.75} mt={day.activities.length > 0 ? 0 : 0.5}>
+              {ACTIVITY_OPTIONS.map((opt) => {
+                const already = day.activities.includes(opt.type);
+                return (
+                  <Chip
+                    key={opt.type}
+                    label={opt.label}
+                    size="small"
+                    variant="outlined"
+                    onClick={already ? undefined : () => onAddActivity(day.dayOfWeek, opt.type)}
+                    sx={{
+                      fontSize: "0.75rem",
+                      cursor: already ? "default" : "pointer",
+                      opacity: already ? 0.4 : 1,
+                      borderColor: opt.color,
+                      color: opt.color,
+                    }}
+                  />
+                );
+              })}
+              <IconButton
+                size="small"
+                onClick={() => onTogglePicker(day.dayOfWeek)}
+                sx={{ color: "text.disabled", p: 0.25 }}
+              >
+                <CloseRoundedIcon fontSize="small" />
+              </IconButton>
+            </Stack>
+          ) : (
             <Button
               size="small"
-              variant={showAi ? "contained" : "outlined"}
-              onClick={() => setShowAi((v) => !v)}
-              sx={{ borderRadius: 2, textTransform: "none", fontSize: "0.8rem" }}
+              startIcon={<AddRoundedIcon fontSize="small" />}
+              onClick={() => onTogglePicker(day.dayOfWeek)}
+              sx={{
+                textTransform: "none",
+                fontSize: "0.75rem",
+                color: "text.secondary",
+                p: 0,
+                minWidth: 0,
+                "&:hover": { bgcolor: "transparent", color: "text.primary" },
+              }}
             >
-              AI suggest
+              Add
             </Button>
-          </Stack>
+          )}
+        </>
+      )}
+
+      {isToday && (
+        <Box mt={1.5}>
+          <Button
+            size="small"
+            variant={showAi ? "contained" : "outlined"}
+            startIcon={<AutoAwesomeRoundedIcon fontSize="small" />}
+            onClick={() => setShowAi((v) => !v)}
+            sx={{ borderRadius: 2, textTransform: "none", fontSize: "0.8rem" }}
+          >
+            AI suggest
+          </Button>
           {showAi && (
             <Box mt={1}>
-              <AISuggestionPanel session={session} cyclePhase={cyclePhase} cycleDay={cycleDay} />
+              <AISuggestionPanel
+                session={buildSession(day)}
+                cyclePhase={cyclePhase}
+                cycleDay={cycleDay}
+                blockWeek={blockWeek}
+              />
             </Box>
           )}
         </Box>
       )}
 
-      {session.exercises?.length ? (
-        <Collapse in={open}>
-          <Box px={2} pb={1.5} pt={0}>
-            <List dense disablePadding sx={{ "& .MuiListItem-root": { px: 0, py: 0.25 } }}>
-              {session.exercises.map((ex, i) => (
-                <ListItem key={i}>
-                  <Typography variant="caption" color="text.secondary">· {ex}</Typography>
-                </ListItem>
-              ))}
-            </List>
-            {session.note && (
-              <Typography variant="caption" color="text.disabled" display="block" mt={0.5} fontStyle="italic">
-                {session.note}
-              </Typography>
-            )}
-          </Box>
-        </Collapse>
-      ) : null}
-
-      {pastPattern && patternMsg(pastPattern) && (
-        <Typography
-          variant="caption"
-          color="text.disabled"
-          display="block"
-          px={2}
-          pb={showLogger ? 0 : 1.5}
-          fontStyle="italic"
-        >
-          {patternMsg(pastPattern)}
-        </Typography>
-      )}
-
-      {showLogger && cycleDay != null && blockWeek != null && (
+      {isToday && cycleDay != null && (
         <SessionOutcomeLogger
-          session={session}
+          session={buildSession(day)}
           cycleDay={cycleDay}
           blockWeek={blockWeek}
         />
@@ -198,16 +226,14 @@ const BlockDayCard = ({ session, isToday, cyclePhase, cycleDay, showLogger, bloc
 
 const TrainingPage = () => {
   const router = useRouter();
-  const [plan, setPlan] = useState<TrainingPlan | null>(null);
+  const [plan, setPlan] = useState<FlexPlan | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refresh, setRefresh] = useState(0);
-  const [seeding, setSeeding] = useState(false);
   const [cyclePhase, setCyclePhase] = useState<CyclePhase | undefined>();
   const [cycleDay, setCycleDay] = useState<number | undefined>();
   const [periodStart, setPeriodStart] = useState<string | undefined>();
   const [avgCycleLength, setAvgCycleLength] = useState(28);
   const [viewWeek, setViewWeek] = useState<1 | 2 | 3 | 4>(1);
-  const [pastPatterns, setPastPatterns] = useState<PastPatterns>({});
+  const [addingDay, setAddingDay] = useState<number | null>(null);
 
   const todayDow = new Date().getDay();
   const todayStr = new Date().toLocaleDateString("en-CA");
@@ -219,8 +245,8 @@ const TrainingPage = () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) { router.push("/login"); return; }
 
-      const [activePlan, cycleRes, avgLen, pastLogsRes] = await Promise.all([
-        getActivePlan(supabase, user.id),
+      const [flexPlan, cycleRes, avgLen] = await Promise.all([
+        getFlexPlan(supabase, user.id),
         supabase
           .from("cycles")
           .select("phase, period_start")
@@ -229,41 +255,10 @@ const TrainingPage = () => {
           .limit(1)
           .maybeSingle(),
         getAvgCycleLength(supabase, user.id),
-        supabase
-          .from("workout_sessions")
-          .select("day_of_week, status, completion_notes, scheduled_date")
-          .eq("user_id", user.id)
-          .in("week_number", [1, 4]) // both deload weeks share the same content
-          .order("scheduled_date", { ascending: false })
-          .limit(28), // 4 cycles × 7 days
       ]);
 
-      setPlan(activePlan);
+      setPlan(flexPlan ?? DEFAULT_FLEX_PLAN);
       setAvgCycleLength(avgLen);
-
-      // Group past deload-week logs by day_of_week, compute pattern per day
-      if (pastLogsRes.data?.length) {
-        const byDay: Record<number, Array<{ status: string; note: string | null }>> = {};
-        for (const row of pastLogsRes.data) {
-          if (!byDay[row.day_of_week]) byDay[row.day_of_week] = [];
-          byDay[row.day_of_week].push({ status: row.status, note: row.completion_notes });
-        }
-        const computed: PastPatterns = {};
-        for (const [dow, logs] of Object.entries(byDay)) {
-          const recent = logs[0];
-          let streak = 0;
-          for (const l of logs) {
-            if (l.status === recent.status) streak++;
-            else break;
-          }
-          computed[Number(dow)] = {
-            status: recent.status as PastOutcome["status"],
-            note: recent.note,
-            streak,
-          };
-        }
-        setPastPatterns(computed);
-      }
 
       if (cycleRes.data) {
         setCyclePhase((cycleRes.data.phase as CyclePhase) ?? undefined);
@@ -278,16 +273,43 @@ const TrainingPage = () => {
       setLoading(false);
     };
     load();
-  }, [router, todayStr, refresh]);
+  }, [router, todayStr]);
 
-  const handleSeedPlan = async () => {
-    setSeeding(true);
+  const updateDay = (weekNum: 1 | 2 | 3 | 4, dow: number, activities: ActivityType[]) => {
+    if (!plan) return;
+    const updatedPlan: FlexPlan = {
+      ...plan,
+      weeks: plan.weeks.map((w) =>
+        w.weekNumber === weekNum
+          ? { ...w, days: w.days.map((d) => d.dayOfWeek === dow ? { ...d, activities } : d) }
+          : w
+      ),
+    };
+    setPlan(updatedPlan);
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { router.push("/login"); return; }
-    await upsertPlan(supabase, user.id, cycleBlockPlan, JSON.stringify(cycleBlockPlan, null, 2), "json");
-    setSeeding(false);
-    setRefresh((r) => r + 1);
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (user) saveFlexPlan(supabase, user.id, updatedPlan);
+    });
+  };
+
+  const handleAddActivity = (dow: number, type: ActivityType) => {
+    if (!plan) return;
+    const week = plan.weeks.find((w) => w.weekNumber === viewWeek);
+    const day = week?.days.find((d) => d.dayOfWeek === dow);
+    if (!day || day.activities.includes(type)) return;
+    updateDay(viewWeek, dow, [...day.activities, type]);
+  };
+
+  const handleRemoveActivity = (dow: number, type: ActivityType) => {
+    if (!plan) return;
+    const week = plan.weeks.find((w) => w.weekNumber === viewWeek);
+    const day = week?.days.find((d) => d.dayOfWeek === dow);
+    if (!day) return;
+    updateDay(viewWeek, dow, day.activities.filter((a) => a !== type));
+  };
+
+  const handleTogglePicker = (dow: number) => {
+    setAddingDay((prev) => (prev === dow ? null : dow));
   };
 
   if (loading) {
@@ -298,78 +320,22 @@ const TrainingPage = () => {
     );
   }
 
-  const weekByNumber = (n: number): TrainingWeek | undefined => plan?.weeks.find((w) => w.weekNumber === n);
-
-  const blockWeekInfo = cycleDay != null && periodStart ? getCycleBlockWeekInfo(periodStart, avgCycleLength, todayStr) : null;
+  const blockWeekInfo = cycleDay != null && periodStart
+    ? getCycleBlockWeekInfo(periodStart, avgCycleLength, todayStr)
+    : null;
   const blockWeekNum = blockWeekInfo?.weekNumber ?? null;
-  const transitionMsg = cycleDay != null && blockWeekInfo ? getBlockTransitionMessage(cycleDay, blockWeekInfo, todayStr) : null;
+  const transitionMsg = cycleDay != null && blockWeekInfo
+    ? getBlockTransitionMessage(cycleDay, blockWeekInfo, todayStr)
+    : null;
   const daysUntilNext = cycleDay != null ? daysUntilNextPhase(cycleDay, avgCycleLength) : null;
   const nextPhase = cycleDay != null ? getNextPhaseLabel(cycleDay) : null;
-
-  // The week being viewed (may differ from current block week) — always read
-  // live from the DB-backed plan, never from a static constant, so edits
-  // made on /training/edit show up here immediately.
-  const viewWeekData = weekByNumber(viewWeek);
   const isViewingCurrentWeek = viewWeek === blockWeekNum;
 
-  // No plan loaded, or no cycle logged yet — show empty state
-  if (!plan || !viewWeekData) {
-    return (
-      <Box p={3}>
-        <Typography variant="h6" fontWeight={700} mb={1}>Training</Typography>
-        <Typography variant="body2" color="text.secondary" mb={3}>
-          {cycleDay == null
-            ? "Log your period start to see your cycle-synced training block."
-            : "Load your cycle-synced training block to get started."}
-        </Typography>
-        {!plan && (
-          <Stack gap={1.5}>
-            <Button
-              variant="contained"
-              onClick={handleSeedPlan}
-              disabled={seeding}
-              sx={{ borderRadius: 2, textTransform: "none" }}
-            >
-              {seeding ? "Loading…" : "Load cycle block plan"}
-            </Button>
-            <Button
-              component={Link}
-              href="/training/import"
-              variant="outlined"
-              sx={{ borderRadius: 2, textTransform: "none" }}
-            >
-              Import custom plan
-            </Button>
-          </Stack>
-        )}
-      </Box>
-    );
-  }
+  const viewWeekData = plan?.weeks.find((w) => w.weekNumber === viewWeek);
 
   return (
     <Box p={3} pb={4}>
-      {/* Header */}
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6" fontWeight={700}>Training</Typography>
-        <Stack direction="row" gap={0.5}>
-          <Button
-            size="small"
-            onClick={handleSeedPlan}
-            disabled={seeding}
-            sx={{ textTransform: "none", fontSize: "0.75rem", color: "text.secondary" }}
-          >
-            {seeding ? "Reloading…" : "Reload"}
-          </Button>
-          <Button
-            component={Link}
-            href="/training/edit"
-            size="small"
-            sx={{ textTransform: "none", fontSize: "0.75rem", color: "text.secondary" }}
-          >
-            Edit
-          </Button>
-        </Stack>
-      </Stack>
+      <Typography variant="h6" fontWeight={700} mb={2}>Training</Typography>
 
       {/* Week navigator */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" mb={0.5}>
@@ -384,7 +350,7 @@ const TrainingPage = () => {
         <Box textAlign="center" flex={1}>
           <Stack direction="row" alignItems="center" justifyContent="center" gap={1}>
             <Typography variant="subtitle1" fontWeight={700}>
-              Week {viewWeekData.weekNumber} — {viewWeekData.phase}
+              Week {viewWeek} — {viewWeekData?.phase ?? ""}
             </Typography>
             {viewWeek === 3 && (
               <Chip label="PR window" size="small" color="warning" sx={{ fontSize: "0.7rem" }} />
@@ -411,9 +377,11 @@ const TrainingPage = () => {
         </IconButton>
       </Stack>
 
-      <Typography variant="body2" color="text.secondary" mb={0.5} textAlign="center">
-        {viewWeekData.intent}
-      </Typography>
+      {viewWeekData?.intent && (
+        <Typography variant="body2" color="text.secondary" mb={0.5} textAlign="center">
+          {viewWeekData.intent}
+        </Typography>
+      )}
 
       {isViewingCurrentWeek && (
         <Typography variant="caption" color="text.disabled" display="block" textAlign="center">
@@ -455,28 +423,30 @@ const TrainingPage = () => {
         </Alert>
       )}
 
-      {viewWeekData.weekNote && !(isViewingCurrentWeek && transitionMsg) && (
-        <Typography variant="caption" color="text.disabled" display="block" mb={2} fontStyle="italic">
-          {viewWeekData.weekNote}
-        </Typography>
-      )}
-
       <Divider sx={{ mb: 2 }} />
 
-      {/* Single unified week list */}
       <Stack gap={1}>
-        {viewWeekData.sessions.map((session) => (
-          <BlockDayCard
-            key={session.dayOfWeek}
-            session={session}
-            isToday={isViewingCurrentWeek && session.dayOfWeek === todayDow}
-            cyclePhase={cyclePhase}
-            cycleDay={cycleDay}
-            showLogger={!!viewWeekData.isDeload && isViewingCurrentWeek && session.dayOfWeek === todayDow}
-            blockWeek={viewWeek}
-            pastPattern={viewWeekData.isDeload ? pastPatterns[session.dayOfWeek] : undefined}
-          />
-        ))}
+        {DISPLAY_ORDER.map((dow) => {
+          const day = viewWeekData?.days.find((d) => d.dayOfWeek === dow) ?? {
+            dayOfWeek: dow,
+            activities: dow === 0 ? (["heavy"] as ActivityType[]) : [],
+          };
+          return (
+            <DayCard
+              key={dow}
+              day={day}
+              isToday={isViewingCurrentWeek && dow === todayDow}
+              isSunday={dow === 0}
+              cyclePhase={cyclePhase}
+              cycleDay={cycleDay}
+              blockWeek={viewWeek}
+              addingDay={addingDay}
+              onTogglePicker={handleTogglePicker}
+              onAddActivity={handleAddActivity}
+              onRemoveActivity={handleRemoveActivity}
+            />
+          );
+        })}
       </Stack>
     </Box>
   );

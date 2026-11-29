@@ -7,14 +7,14 @@ import { getLatestCycle, getTodayEntry, getTodayPrediction } from "@/lib/supabas
 import { useEffect, useState } from "react";
 
 import AutoAwesomeRoundedIcon from "@mui/icons-material/AutoAwesomeRounded";
-import type { PlannedSession } from "@/types/training";
 import type { DailyTargets } from "@/lib/supabase/queries/nutrition";
-import DirectionsRunRoundedIcon from "@mui/icons-material/DirectionsRunRounded";
+import type { FlexDay } from "@/types/training";
+import { ACTIVITY_OPTIONS } from "@/types/training";
 import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
 import EnvBanner from "@/components/env/EnvBanner";
 import KuraLogo from "@/components/ui/KuraLogo";
 import { createClient } from "@/lib/supabase/client";
-import { cycleBlockPlan } from "@/lib/training/seedData";
+import { DEFAULT_FLEX_PLAN, getFlexPlan } from "@/lib/training/flexScheduleService";
 import { getActivitiesForEntry } from "@/lib/supabase/queries/journal";
 import { getAvgCycleLength } from "@/lib/supabase/queries/cycles";
 import { getCycleBlockWeekInfo } from "@/lib/training/getCycleBlockWeek";
@@ -110,7 +110,7 @@ const DashboardPage = () => {
   const [weatherReading, setWeatherReading] = useState<WeatherReading | null>(null);
   const [todayActivities, setTodayActivities] = useState<Activity[]>([]);
   const [avgCycleLength, setAvgCycleLength] = useState(29);
-  const [todayBlockDay, setTodayBlockDay] = useState<PlannedSession | null>(null);
+  const [todayTraining, setTodayTraining] = useState<FlexDay | null>(null);
   const [nutritionTargets, setNutritionTargets] = useState<DailyTargets | null>(null);
   const [totalCalories, setTotalCalories] = useState(0);
   const [totalProtein, setTotalProtein] = useState(0);
@@ -164,9 +164,10 @@ const DashboardPage = () => {
         const avgLen = await getAvgCycleLength(supabase, user.id);
         setAvgCycleLength(avgLen);
         const { weekNumber } = getCycleBlockWeekInfo(cyc.period_start, avgLen);
-        const blockWeekData = cycleBlockPlan.weeks.find((w) => w.weekNumber === weekNumber);
+        const flexPlan = await getFlexPlan(supabase, user.id) ?? DEFAULT_FLEX_PLAN;
         const todayDow = new Date().getDay();
-        setTodayBlockDay(blockWeekData?.sessions.find((s) => s.dayOfWeek === todayDow) ?? null);
+        const weekData = flexPlan.weeks.find((w) => w.weekNumber === weekNumber);
+        setTodayTraining(weekData?.days.find((d) => d.dayOfWeek === todayDow) ?? null);
       }
 
       setLoading(false);
@@ -280,27 +281,9 @@ const DashboardPage = () => {
                 )}
               </Box>
               {cycleInsight && (
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 0.5 }}>
-                  <Typography variant="body2" color="text.secondary">
-                    {cycleInsight.hormone_note.headline}
-                  </Typography>
-                  {(() => {
-                    const todayDow = new Date().getDay();
-                    const week = cycleBlockPlan.weeks.find((w) => w.weekNumber === cycleBlockPlan.currentWeek);
-                    const session = week?.sessions.find((s) => s.dayOfWeek === todayDow);
-                    if (!session || session.type === "rest") return null;
-                    return (
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                        <DirectionsRunRoundedIcon sx={{ fontSize: 15, color: "text.disabled" }} />
-                        <Typography variant="caption" color="text.disabled">
-                          {session.label}
-                          {session.sub ? ` — ${session.sub}` : ""}
-                          {session.distanceKm ? ` · ${session.distanceKm} km` : ""}
-                        </Typography>
-                      </Box>
-                    );
-                  })()}
-                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                  {cycleInsight.hormone_note.headline}
+                </Typography>
               )}
               {!cycleInsight && prediction?.hormone_note && prediction?.call_type !== "cycle_insight" && (
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
@@ -496,7 +479,7 @@ const DashboardPage = () => {
       )}
 
       {/* Today's training */}
-      {todayBlockDay && (
+      {todayTraining && (
         <Card elevation={0} sx={{ border: "0.5px solid", borderColor: "divider" }}>
           <CardContent>
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1.5 }}>
@@ -512,36 +495,30 @@ const DashboardPage = () => {
                 View
               </Typography>
             </Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-              <Box
-                sx={{
-                  width: 9,
-                  height: 9,
-                  borderRadius: "50%",
-                  flexShrink: 0,
-                  bgcolor:
-                    ({
-                      physio: "success.main",
-                      resistance: "secondary.main",
-                      pilates: "warning.dark",
-                      run: "primary.main",
-                      yoga: "success.light",
-                      rest: "text.disabled",
-                    } as Record<string, string>)[todayBlockDay.type] ?? "text.disabled",
-                }}
-              />
-              <Box>
-                <Typography variant="body2" fontWeight={500}>
-                  {todayBlockDay.label}
-                </Typography>
-                {todayBlockDay.exercises && todayBlockDay.exercises.length > 0 && (
-                  <Typography variant="caption" color="text.secondary">
-                    {todayBlockDay.exercises.slice(0, 2).join(" · ")}
-                    {todayBlockDay.exercises.length > 2 ? ` +${todayBlockDay.exercises.length - 2} more` : ""}
-                  </Typography>
-                )}
+            {todayTraining.activities.length > 0 ? (
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+                {todayTraining.activities.map((actType) => {
+                  const opt = ACTIVITY_OPTIONS.find((o) => o.type === actType);
+                  if (!opt) return null;
+                  return (
+                    <Chip
+                      key={actType}
+                      label={opt.label}
+                      size="small"
+                      sx={{
+                        fontSize: "0.75rem",
+                        bgcolor: `${opt.color}22`,
+                        borderColor: opt.color,
+                        border: "1px solid",
+                        color: opt.color,
+                      }}
+                    />
+                  );
+                })}
               </Box>
-            </Box>
+            ) : (
+              <Typography variant="body2" color="text.disabled">Rest day</Typography>
+            )}
           </CardContent>
         </Card>
       )}

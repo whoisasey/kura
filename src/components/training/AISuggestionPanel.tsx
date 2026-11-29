@@ -28,9 +28,10 @@ interface AISuggestionPanelProps {
   session: PlannedSession;
   cyclePhase?: CyclePhase;
   cycleDay?: number;
+  blockWeek?: number;
 }
 
-const AISuggestionPanel = ({ session, cyclePhase, cycleDay }: AISuggestionPanelProps) => {
+const AISuggestionPanel = ({ session, cyclePhase, cycleDay, blockWeek }: AISuggestionPanelProps) => {
   const [suggestion, setSuggestion] = useState<AISuggestion | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +44,7 @@ const AISuggestionPanel = ({ session, cyclePhase, cycleDay }: AISuggestionPanelP
       const res = await fetch("/api/training/suggest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session, cyclePhase, cycleDay }),
+        body: JSON.stringify({ session, cyclePhase, cycleDay, blockWeek }),
       });
       if (!res.ok) throw new Error("Request failed");
       setSuggestion(await res.json() as AISuggestion);
