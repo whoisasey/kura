@@ -41,3 +41,37 @@ export interface AISuggestion {
   suggestionType: "reduce_load" | "swap_session" | "add_rest" | "increase_intensity" | "general";
   reasoning: string;
 }
+
+export type ActivityType = "heavy" | "pilates" | "yoga" | "morning_practice" | "run";
+
+export interface ActivityOption {
+  type: ActivityType;
+  label: string;
+  color: string;
+}
+
+export const ACTIVITY_OPTIONS: ActivityOption[] = [
+  { type: "heavy", label: "Heavy lift", color: "secondary.dark" },
+  { type: "pilates", label: "Reformer pilates", color: "warning.dark" },
+  { type: "yoga", label: "Yoga", color: "success.light" },
+  { type: "morning_practice", label: "Morning yoga/pilates", color: "success.main" },
+  { type: "run", label: "Running", color: "primary.main" },
+];
+
+export interface FlexDay {
+  dayOfWeek: number;
+  activities: ActivityType[];
+}
+
+export interface FlexWeek {
+  weekNumber: 1 | 2 | 3 | 4;
+  phase: string;
+  intent?: string;
+  isDeload?: boolean;
+  days: FlexDay[];
+}
+
+export interface FlexPlan {
+  scheduleType: "flex";
+  weeks: FlexWeek[];
+}

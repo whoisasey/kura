@@ -4,9 +4,9 @@ import { Box, Card, CardContent, Chip, Divider, Skeleton, Typography } from '@mu
 import { useEffect, useState } from 'react'
 import type { CycleInsight } from '@/types/index'
 import type { CyclePhase } from '@/lib/cycle/phaseCalculator'
-import type { PlannedSession, SessionType, TrainingPlan } from '@/types/training'
-import { cycleBlockPlan } from '@/lib/training/seedData'
-import { getActivePlan } from '@/lib/training/trainingService'
+import type { ActivityType, FlexDay, FlexPlan } from '@/types/training'
+import { ACTIVITY_OPTIONS } from '@/types/training'
+import { DEFAULT_FLEX_PLAN, getFlexPlan } from '@/lib/training/flexScheduleService'
 import { getAvgCycleLength, getLatestCycle } from '@/lib/supabase/queries/cycles'
 import { getCycleBlockWeekInfo } from '@/lib/training/getCycleBlockWeek'
 import { createClient } from '@/lib/supabase/client'
@@ -16,57 +16,53 @@ interface ExerciseCardProps {
   loading: boolean
 }
 
-// Phase note per session type — connects training plan to cycle awareness
-const phaseNote: Record<CyclePhase, Partial<Record<SessionType, string>>> = {
+// Phase-aware notes keyed by ActivityType
+const phaseNote: Record<CyclePhase, Partial<Record<ActivityType, string>>> = {
   follicular: {
-    heavy:      'Rising estrogen supports muscle protein synthesis and connective tissue repair — this is a genuine strength window. Add 5–10% to your working sets if it feels available; your neuromuscular coordination is high.',
-    run:        'Your aerobic system responds well to stimulus during follicular phase — this is base-building that actually sticks. Keep it truly conversational so the adaptation lands without digging into recovery.',
-    tempo:      'Pain tolerance is elevated and mood is high — follicular phase is one of the better windows for tempo work. Hit your target pace confidently; your body is primed to handle intensity right now.',
-    unilateral: 'Proprioception and coordination are heightened as estrogen rises — you will feel the mind-muscle connection more clearly. Good session to really focus on right glute activation and hip extension quality.',
-    rest:       'Follicular rest days restore without cost — your recovery rate is faster now than at any other phase. Use it as a true recharge rather than a missed session.',
+    heavy:            'Rising estrogen supports muscle protein synthesis — this is a genuine strength window. Add 5–10% to your working sets if it feels available.',
+    run:              'Your aerobic system responds well to stimulus during follicular phase. Keep it truly conversational so the adaptation lands without digging into recovery.',
+    pilates:          'Proprioception and coordination are heightened as estrogen rises — you will feel the mind-muscle connection more clearly.',
+    yoga:             'Follicular rest days restore without cost — your recovery rate is faster now. Use it as a true recharge.',
+    morning_practice: 'A great phase for energising morning movement — estrogen supports mood and motivation, so shorter sessions feel efficient.',
   },
   ovulation: {
-    heavy:      'Testosterone and estrogen are both peaking — this is your highest strength potential of the month. Worth going for a working max if the session allows, but keep form tight: ligament laxity also peaks at ovulation.',
-    run:        'VO2 max and pain tolerance are at their highest right now. If any day is a good day to push the pace, this is it — just warm up well, as oestrogen-driven ligament laxity increases joint injury risk.',
-    tempo:      'Peak window for tempo effort — your body can sustain race pace more comfortably now than at any other point in your cycle. Use this session as a true tempo indicator of current fitness.',
-    unilateral: 'Power output and coordination are both high at ovulation. This is a good session to add load or reps to the physio work — your single-leg stability and glute recruitment will feel sharp.',
-    rest:       'Your recovery window at ovulation is short — you will likely feel ready to go again quickly. Use the rest day for quality sleep and fuelling rather than complete inactivity if energy is high.',
+    heavy:            'Testosterone and estrogen are both peaking — your highest strength potential of the month. Worth going for a working max, but keep form tight: ligament laxity also peaks at ovulation.',
+    run:              'VO2 max and pain tolerance are at their highest right now. If any day is a good day to push the pace, this is it.',
+    pilates:          'Power output and coordination are both high at ovulation. A good session to add load or reps — your single-leg stability and glute recruitment will feel sharp.',
+    yoga:             'Your body is primed for movement; use yoga to channel the energy into mobility and length rather than forcing rest.',
+    morning_practice: 'Peak energy window — ovulation-phase mornings often feel effortless. Make the most of it.',
   },
   luteal: {
-    heavy:      'Progesterone raises your core temperature and increases perceived effort for the same output — what feels hard genuinely is harder. Pull back 10–15% on load and treat this as a quality-over-numbers session.',
-    run:        'Progesterone raises your resting heart rate by 1–3 bpm, so the same pace will feel harder and show a higher HR than usual. Run by RPE rather than pace today — slower splits at the same effort are completely normal.',
-    tempo:      'Replace pace targets with "comfortably hard" effort — pushing through luteal tempo at prescribed pace increases injury risk and cortisol load. A controlled hard effort still builds fitness without the cost.',
-    unilateral: 'Reduce load slightly and focus on activation quality over reps or resistance. The right glute and hip extension work responds well to lower-load, higher-attention reps — luteal phase is not the time to push unilateral volume.',
-    rest:       'Progesterone suppresses immune function and elevates cortisol in late luteal phase — rest days here are physiologically essential, not optional. This is one of the most important rest days of your cycle.',
+    heavy:            'Progesterone raises perceived effort for the same output — what feels hard genuinely is harder. Pull back 10–15% on load and treat this as quality over numbers.',
+    run:              'Progesterone raises your resting heart rate so the same pace will feel harder. Run by RPE rather than pace today — slower splits at the same effort are completely normal.',
+    pilates:          'Reduce load slightly and focus on activation quality. Luteal phase is not the time to push volume.',
+    yoga:             'Restorative yoga is well-matched to late luteal — your nervous system benefits more from parasympathetic work than stimulation.',
+    morning_practice: 'Keep morning practice gentle and short. Luteal phase favours lower intensity; a 20–30 min session is plenty.',
   },
   menstrual: {
-    heavy:      'If you lift today, work well below your normal load — focus on the movement pattern, bracing, and breath rather than output. Hip hinge and posterior chain work tends to feel more tolerable than pressing during menstruation.',
-    run:        'Prostaglandins drive inflammation and cramping — higher intensity can amplify both. A 20–30 min walk or very easy jog is fine if you feel up to it; if you are fatigued or in pain, rest is the training today.',
-    tempo:      'This is the wrong week for tempo — glycogen storage is lower, the inflammatory response is high, and your body is completing its monthly reset. Swap for an easy walk or rest and come back to tempo work in follicular.',
-    unilateral: 'Light unilateral work at 50–60% of your normal load is fine if you feel okay. The physio activation work can actually ease lower back and glute tension during menstruation — keep it short and low-effort.',
-    rest:       'Your body is completing its monthly hormonal reset and shedding the uterine lining — this is the most physiologically justified rest day of your entire cycle. Full rest today is not falling behind.',
+    heavy:            'Work well below your normal load — focus on the movement pattern rather than output. Hip hinge and posterior chain tends to feel more tolerable than pressing.',
+    run:              'Prostaglandins drive inflammation and cramping — higher intensity can amplify both. A very easy effort or walk is appropriate if you feel up to it.',
+    pilates:          'Light pilates at 50–60% load is fine if you feel okay. Activation work can actually ease lower back and glute tension during menstruation.',
+    yoga:             'Your body is completing its monthly hormonal reset — this is the most physiologically justified rest day of your entire cycle. Gentle yoga or full rest.',
+    morning_practice: 'Gentle morning movement is fine; keep it short and low-effort. If you are fatigued or in pain, rest is the practice today.',
   },
 }
 
-// Current block week is derived live from the real cycle day/length — never
-// trust a stored currentWeek field, which goes stale as soon as the cycle
-// moves on. Falls back to the seed content if no plan has been loaded yet.
-const getSessionForDow = (plan: TrainingPlan, blockWeekNum: number, dow: number): PlannedSession | undefined => {
+const getDayForDow = (plan: FlexPlan, blockWeekNum: number, dow: number): FlexDay | undefined => {
   const week = plan.weeks.find(w => w.weekNumber === blockWeekNum)
-  return week?.sessions.find(s => s.dayOfWeek === dow)
+  return week?.days.find(d => d.dayOfWeek === dow)
 }
 
-interface PlannedSessionDisplayProps {
-  session: PlannedSession
+interface FlexDayDisplayProps {
+  day: FlexDay
   phase: CyclePhase
   label: string
   aiNote?: string | null
   noteLoading?: boolean
 }
 
-const PlannedSessionDisplay = ({ session, phase, label, aiNote, noteLoading }: PlannedSessionDisplayProps) => {
-  const fallback = phaseNote[phase]?.[session.type]
-  const displayNote = aiNote ?? fallback
+const FlexDayDisplay = ({ day, phase, label, aiNote, noteLoading }: FlexDayDisplayProps) => {
+  const hasActivities = day.activities.length > 0
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -74,30 +70,40 @@ const PlannedSessionDisplay = ({ session, phase, label, aiNote, noteLoading }: P
         {label}
       </Typography>
 
-      <Typography variant="h3" color="primary.main" fontWeight={700}>
-        {session.label}
-      </Typography>
+      {hasActivities ? (
+        <>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+            {day.activities.map((actType) => {
+              const opt = ACTIVITY_OPTIONS.find(o => o.type === actType)
+              if (!opt) return null
+              return (
+                <Chip
+                  key={actType}
+                  label={opt.label}
+                  size="small"
+                  sx={{
+                    fontSize: '0.75rem',
+                    bgcolor: `${opt.color}22`,
+                    borderColor: opt.color,
+                    border: '1px solid',
+                    color: opt.color,
+                  }}
+                />
+              )
+            })}
+          </Box>
 
-      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-        <Chip label={session.type} size="small" sx={{ textTransform: 'capitalize', bgcolor: 'background.default' }} />
-        {session.distanceKm && (
-          <Chip label={`${session.distanceKm} km`} size="small" sx={{ bgcolor: 'background.default' }} />
-        )}
-        {session.durationMin && (
-          <Chip label={`${session.durationMin} min`} size="small" sx={{ bgcolor: 'background.default' }} />
-        )}
-      </Box>
+          {noteLoading && <Skeleton variant="text" width="100%" height={20} />}
 
-      {session.sub && (
-        <Typography variant="body2" color="text.secondary">{session.sub}</Typography>
-      )}
-
-      {noteLoading && <Skeleton variant="text" width="100%" height={20} />}
-
-      {!noteLoading && displayNote && (
-        <Typography variant="body2" color="text.secondary">
-          {displayNote}
-        </Typography>
+          {!noteLoading && (() => {
+            const note = aiNote ?? phaseNote[phase]?.[day.activities[0]]
+            return note ? (
+              <Typography variant="body2" color="text.secondary">{note}</Typography>
+            ) : null
+          })()}
+        </>
+      ) : (
+        <Typography variant="body2" color="text.disabled">Rest</Typography>
       )}
     </Box>
   )
@@ -107,7 +113,7 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
   const todayDow    = new Date().getDay()
   const tomorrowDow = (todayDow + 1) % 7
 
-  const [activePlan, setActivePlan] = useState<TrainingPlan>(cycleBlockPlan)
+  const [activePlan, setActivePlan] = useState<FlexPlan>(DEFAULT_FLEX_PLAN)
   const [avgCycleLength, setAvgCycleLength] = useState(28)
   const [periodStart, setPeriodStart] = useState<string | null>(null)
 
@@ -117,7 +123,7 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return
       const [plan, avgLen, latestCycle] = await Promise.all([
-        getActivePlan(supabase, user.id),
+        getFlexPlan(supabase, user.id),
         getAvgCycleLength(supabase, user.id),
         getLatestCycle(supabase, user.id),
       ])
@@ -129,14 +135,14 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
   }, [])
 
   const blockWeekNum = insight && periodStart ? getCycleBlockWeekInfo(periodStart, avgCycleLength).weekNumber : null
-  const todaySession    = blockWeekNum != null ? getSessionForDow(activePlan, blockWeekNum, todayDow) : undefined
-  const tomorrowSession = blockWeekNum != null ? getSessionForDow(activePlan, blockWeekNum, tomorrowDow) : undefined
+  const todayDay    = blockWeekNum != null ? getDayForDow(activePlan, blockWeekNum, todayDow) : undefined
+  const tomorrowDay = blockWeekNum != null ? getDayForDow(activePlan, blockWeekNum, tomorrowDow) : undefined
 
-  const [aiNote, setAiNote]       = useState<string | null>(null)
+  const [aiNote, setAiNote]           = useState<string | null>(null)
   const [noteLoading, setNoteLoading] = useState(false)
 
   useEffect(() => {
-    if (!insight || !todaySession || todaySession.type === 'rest') return
+    if (!insight || !todayDay || todayDay.activities.length === 0) return
 
     const fetchNote = async () => {
       setNoteLoading(true)
@@ -182,26 +188,23 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
 
         {!loading && insight && (
           <>
-            {todaySession ? (
-              <PlannedSessionDisplay session={todaySession} phase={insight.phase} label="Today" aiNote={aiNote} noteLoading={noteLoading} />
+            {todayDay ? (
+              <FlexDayDisplay day={todayDay} phase={insight.phase} label="Today" aiNote={aiNote} noteLoading={noteLoading} />
             ) : (
               <>
                 <Typography variant="caption" color="text.disabled" fontWeight={500} sx={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>
                   Today
                 </Typography>
-                <Typography variant="h3" color="primary.main" fontWeight={700}>
-                  {insight.exercise.recommended_type}
-                </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {insight.exercise.rationale}
+                  {insight.exercise.recommended_type} — {insight.exercise.rationale}
                 </Typography>
               </>
             )}
 
-            {tomorrowSession && (
+            {tomorrowDay && tomorrowDay.activities.length > 0 && (
               <>
                 <Divider sx={{ my: 0.5 }} />
-                <PlannedSessionDisplay session={tomorrowSession} phase={insight.phase} label="Tomorrow" />
+                <FlexDayDisplay day={tomorrowDay} phase={insight.phase} label="Tomorrow" />
               </>
             )}
           </>
