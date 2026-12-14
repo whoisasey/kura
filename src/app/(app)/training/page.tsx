@@ -325,10 +325,10 @@ const TrainingPage = () => {
     : null;
   const blockWeekNum = blockWeekInfo?.weekNumber ?? null;
   const transitionMsg = cycleDay != null && blockWeekInfo
-    ? getBlockTransitionMessage(cycleDay, blockWeekInfo, todayStr)
+    ? getBlockTransitionMessage(cycleDay, blockWeekInfo, todayStr, avgCycleLength)
     : null;
   const daysUntilNext = cycleDay != null ? daysUntilNextPhase(cycleDay, avgCycleLength) : null;
-  const nextPhase = cycleDay != null ? getNextPhaseLabel(cycleDay) : null;
+  const nextPhase = cycleDay != null ? getNextPhaseLabel(cycleDay, avgCycleLength) : null;
   const isViewingCurrentWeek = viewWeek === blockWeekNum;
 
   const viewWeekData = plan?.weeks.find((w) => w.weekNumber === viewWeek);

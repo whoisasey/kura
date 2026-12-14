@@ -1,12 +1,13 @@
 'use client'
 
-import { Box, Card, CardContent, Chip, Divider, Skeleton, Typography } from '@mui/material'
+import { Box, Card, CardContent, Chip, Divider, Link as MuiLink, Skeleton, Typography } from '@mui/material'
+import NextLink from 'next/link'
 import { useEffect, useState } from 'react'
 import type { CycleInsight } from '@/types/index'
 import type { CyclePhase } from '@/lib/cycle/phaseCalculator'
 import type { ActivityType, FlexDay, FlexPlan } from '@/types/training'
 import { ACTIVITY_OPTIONS } from '@/types/training'
-import { DEFAULT_FLEX_PLAN, getFlexPlan } from '@/lib/training/flexScheduleService'
+import { getFlexPlan } from '@/lib/training/flexScheduleService'
 import { getAvgCycleLength, getLatestCycle } from '@/lib/supabase/queries/cycles'
 import { getCycleBlockWeekInfo } from '@/lib/training/getCycleBlockWeek'
 import { createClient } from '@/lib/supabase/client'
@@ -113,9 +114,10 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
   const todayDow    = new Date().getDay()
   const tomorrowDow = (todayDow + 1) % 7
 
-  const [activePlan, setActivePlan] = useState<FlexPlan>(DEFAULT_FLEX_PLAN)
+  const [activePlan, setActivePlan] = useState<FlexPlan | null>(null)
   const [avgCycleLength, setAvgCycleLength] = useState(28)
   const [periodStart, setPeriodStart] = useState<string | null>(null)
+  const [planLoaded, setPlanLoaded] = useState(false)
 
   useEffect(() => {
     const load = async () => {
@@ -130,19 +132,22 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
       if (plan) setActivePlan(plan)
       setAvgCycleLength(avgLen)
       if (latestCycle) setPeriodStart(latestCycle.period_start)
+      setPlanLoaded(true)
     }
     load()
   }, [])
 
   const blockWeekNum = insight && periodStart ? getCycleBlockWeekInfo(periodStart, avgCycleLength).weekNumber : null
-  const todayDay    = blockWeekNum != null ? getDayForDow(activePlan, blockWeekNum, todayDow) : undefined
-  const tomorrowDay = blockWeekNum != null ? getDayForDow(activePlan, blockWeekNum, tomorrowDow) : undefined
+  const todayDay    = blockWeekNum != null && activePlan ? getDayForDow(activePlan, blockWeekNum, todayDow) : undefined
+  const tomorrowDay = blockWeekNum != null && activePlan ? getDayForDow(activePlan, blockWeekNum, tomorrowDow) : undefined
 
-  const [aiNote, setAiNote]           = useState<string | null>(null)
+  // The note is stored with the activities it was written for, so it can never show under a different set.
+  const todayKey = todayDay?.activities.join('+') ?? ''
+  const [aiNote, setAiNote]           = useState<{ key: string; text: string } | null>(null)
   const [noteLoading, setNoteLoading] = useState(false)
 
   useEffect(() => {
-    if (!insight || !todayDay || todayDay.activities.length === 0) return
+    if (!insight || !todayKey) return
 
     const fetchNote = async () => {
       setNoteLoading(true)
@@ -150,20 +155,20 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
         const params = new URLSearchParams({
           phase: insight.phase,
           cycleDay: String(insight.cycle_day),
-          dow: String(todayDow),
+          date: new Date().toLocaleDateString('en-CA'),
           blockWeek: String(blockWeekNum ?? 1),
         })
         const res = await fetch(`/api/training/exercise-note?${params}`, { cache: 'no-store' })
         if (!res.ok) return
         const data = await res.json() as { note: string | null }
-        if (data.note) setAiNote(data.note)
+        if (data.note) setAiNote({ key: todayKey, text: data.note })
       } finally {
         setNoteLoading(false)
       }
     }
 
     fetchNote()
-  }, [insight?.phase, insight?.cycle_day, todayDow, blockWeekNum]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [insight?.phase, insight?.cycle_day, todayKey, blockWeekNum]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Card elevation={0} sx={{ border: '0.5px solid', borderColor: 'divider' }}>
@@ -188,17 +193,19 @@ const ExerciseCard = ({ insight, loading }: ExerciseCardProps) => {
 
         {!loading && insight && (
           <>
-            {todayDay ? (
-              <FlexDayDisplay day={todayDay} phase={insight.phase} label="Today" aiNote={aiNote} noteLoading={noteLoading} />
-            ) : (
+            {todayDay && todayDay.activities.length > 0 ? (
+              <FlexDayDisplay day={todayDay} phase={insight.phase} label="Today" aiNote={aiNote?.key === todayKey ? aiNote.text : null} noteLoading={noteLoading} />
+            ) : planLoaded ? (
               <>
                 <Typography variant="caption" color="text.disabled" fontWeight={500} sx={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>
                   Today
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {insight.exercise.recommended_type} — {insight.exercise.rationale}
+                  No activity added yet. <MuiLink component={NextLink} href="/training">Add one on Training</MuiLink> to get today&apos;s movement note.
                 </Typography>
               </>
+            ) : (
+              <Skeleton variant="text" width="90%" height={20} />
             )}
 
             {tomorrowDay && tomorrowDay.activities.length > 0 && (
