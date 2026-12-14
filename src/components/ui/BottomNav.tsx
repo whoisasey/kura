@@ -3,18 +3,20 @@
 import { BottomNavigation, BottomNavigationAction, Paper } from "@mui/material";
 import { usePathname, useRouter } from "next/navigation";
 
+import DirectionsRunRoundedIcon from "@mui/icons-material/DirectionsRunRounded";
 import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import InsightsRoundedIcon from "@mui/icons-material/InsightsRounded";
 import KuraLogo from "@/components/ui/KuraLogo";
-import MenuBookRoundedIcon from "@mui/icons-material/MenuBookRounded";
+import RestaurantRoundedIcon from "@mui/icons-material/RestaurantRounded";
 
 const tabs = [
   { label: "Home", icon: <KuraLogo size={24} showWordmark={false} animate={false} />, path: "/" },
   { label: "Cycle", icon: <FavoriteRoundedIcon />, path: "/cycle" },
   { label: "Journal", icon: <EditNoteRoundedIcon />, path: "/journal" },
-  { label: "Library", icon: <MenuBookRoundedIcon />, path: "/library" },
-  { label: "Insights", icon: <InsightsRoundedIcon />, path: "/insights" },
+  { label: "Training", icon: <DirectionsRunRoundedIcon />, path: "/training" },
+  { label: "Nutrition", icon: <RestaurantRoundedIcon />, path: "/nutrition" },
+  // { label: "Insights", icon: <InsightsRoundedIcon />, path: "/insights" },
 ];
 
 const BottomNav = () => {

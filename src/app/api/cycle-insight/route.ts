@@ -1,6 +1,6 @@
 import { CYCLE_SYSTEM_PROMPT, buildCycleUserMessage } from "@/lib/claude/cyclePrompt";
 import type { CycleInsight, JournalEntry } from "@/types/index";
-import { computeCycleDay, computePhase, daysUntilNextPhase } from "@/lib/cycle/phaseCalculator";
+import { computeAvgCycleInterval, computeCycleDay, computePhase, daysUntilNextPhase } from "@/lib/cycle/phaseCalculator";
 import { getLast6Cycles, getLatestCycle } from "@/lib/supabase/queries/cycles";
 import { getLatestCachedInsight, getTodayCycleInsight } from "@/lib/supabase/queries/predictions";
 
@@ -10,6 +10,14 @@ import { createClient } from "@/lib/supabase/server";
 const anthropic = new Anthropic();
 
 const noCache = { headers: { "Cache-Control": "no-store" } };
+
+// The model sometimes omits list fields, which crashes the cards that read them.
+// Applied to cached rows too, since those were stored unchecked.
+const withDefaults = (i: CycleInsight): CycleInsight => ({
+  ...i,
+  hormone_note: { ...i.hormone_note, what_to_expect: i.hormone_note?.what_to_expect ?? [] },
+  transition_briefing: { ...i.transition_briefing, how_to_prepare: i.transition_briefing?.how_to_prepare ?? [] },
+});
 
 export const maxDuration = 60;
 
@@ -30,20 +38,43 @@ export const GET = async (request: Request): Promise<Response> => {
   // 1. Cache check — recompute positional fields so day/phase never drift
   const cached = await getTodayCycleInsight(supabase, user.id, today);
   if (cached) {
-    const cachedCycle = await getLatestCycle(supabase, user.id);
+    const [cachedCycle, cachedHistory] = await Promise.all([
+      getLatestCycle(supabase, user.id),
+      getLast6Cycles(supabase, user.id),
+    ]);
     if (cachedCycle) {
       const freshDay = computeCycleDay(cachedCycle.period_start, today);
-      const freshDaysLeft = daysUntilNextPhase(freshDay);
-      return Response.json({
-        ...cached,
-        cycle_day: freshDay,
-        phase: computePhase(freshDay),
-        days_until_next_phase: freshDaysLeft,
-        transition_briefing: {
-          ...cached.transition_briefing,
-          arriving_in_days: freshDaysLeft,
-        },
-      }, noCache);
+      const avgLen = computeAvgCycleInterval(cachedHistory.map(c => c.period_start));
+      const freshPhase = computePhase(freshDay, avgLen);
+
+      // The cached insight's prose (hormone_note, what_to_expect, transition
+      // briefing text, etc.) describes whatever phase/day was true when it was
+      // generated. If the underlying cycle data has since changed (e.g. a new
+      // period was logged later the same day) and that no longer matches, the
+      // cached text is stale — patching just the numeric fields would show a
+      // correct header over a wrong narrative. Treat it as a cache miss instead.
+      if (freshPhase === cached.phase && freshDay === cached.cycle_day) {
+        const freshDaysLeft = daysUntilNextPhase(freshDay, avgLen);
+        const recomputedForecast = cached.symptom_forecast
+          ? {
+              upcoming: cached.symptom_forecast.upcoming
+                .map(item => ({ ...item, days_away: item.likely_day - freshDay }))
+                .filter(item => item.days_away >= 0 && item.days_away <= 14),
+            }
+          : null;
+        return Response.json(withDefaults({
+          ...cached,
+          cycle_day: freshDay,
+          phase: freshPhase,
+          days_until_next_phase: freshDaysLeft,
+          symptom_forecast: recomputedForecast?.upcoming.length ? recomputedForecast : null,
+          transition_briefing: {
+            ...cached.transition_briefing,
+            arriving_in_days: freshDaysLeft,
+          },
+        }), noCache);
+      }
+      // Cached insight no longer matches the current cycle data — fall through to a fresh call
     }
     // Can't recompute without a cycle — fall through to fresh call
   }
@@ -88,10 +119,11 @@ export const GET = async (request: Request): Promise<Response> => {
     symptoms: Array<{ symptom: string; severity: number }>;
   }>;
   const cycleDay = computeCycleDay(latestCycle.period_start, today);
-  const phase = computePhase(cycleDay);
-  const daysLeft = daysUntilNextPhase(cycleDay);
+  const avgCycleLength = computeAvgCycleInterval(cycles.map(c => c.period_start));
+  const phase = computePhase(cycleDay, avgCycleLength);
+  const daysLeft = daysUntilNextPhase(cycleDay, avgCycleLength);
   const tomorrowCycleDay = cycleDay + 1;
-  const tomorrowPhase = computePhase(tomorrowCycleDay);
+  const tomorrowPhase = computePhase(tomorrowCycleDay, avgCycleLength);
 
   // 4. Build prompt and call Claude
   const userMessage = buildCycleUserMessage({
@@ -110,32 +142,46 @@ export const GET = async (request: Request): Promise<Response> => {
   try {
     const message = await anthropic.messages.create(
       {
-        model: "claude-sonnet-4-6",
+        model: "claude-haiku-4-5-20251001",
         max_tokens: 1536,
         system: CYCLE_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userMessage }],
+        messages: [
+          { role: "user", content: userMessage },
+          { role: "assistant", content: "{" },
+        ],
       },
       process.env.NODE_ENV === "production" ? { timeout: 25000 } : undefined
     );
 
     const raw = message.content[0].type === "text" ? message.content[0].text : "";
-    const text = raw
+    // Prepend the prefill character we injected, then strip any accidental markdown fences
+    const text = ("{" + raw)
       .replace(/^```(?:json)?\s*/i, "")
       .replace(/\s*```$/, "")
       .trim();
     const parsed = JSON.parse(text) as CycleInsight;
 
+    // Recompute days_away from likely_day — never trust Claude's arithmetic
+    const recomputedForecast = parsed.symptom_forecast
+      ? {
+          upcoming: parsed.symptom_forecast.upcoming
+            .map(item => ({ ...item, days_away: item.likely_day - cycleDay }))
+            .filter(item => item.days_away >= 0 && item.days_away <= 14),
+        }
+      : null;
+
     // Ensure computed fields match server-side values
-    insight = {
+    insight = withDefaults({
       ...parsed,
       cycle_day: cycleDay,
       phase,
       days_until_next_phase: daysLeft,
+      symptom_forecast: recomputedForecast?.upcoming.length ? recomputedForecast : null,
       transition_briefing: {
         ...parsed.transition_briefing,
         arriving_in_days: daysLeft,
       },
-    };
+    });
   } catch (err) {
     console.error("[cycle-insight] Claude call failed:", err);
 
@@ -143,23 +189,33 @@ export const GET = async (request: Request): Promise<Response> => {
     const stale = await getLatestCachedInsight(supabase, user.id);
     if (stale) {
       const freshDay = computeCycleDay(latestCycle.period_start, today);
-      const freshDaysLeft = daysUntilNextPhase(freshDay);
-      return Response.json({
+      const avgLen = computeAvgCycleInterval(cycles.map(c => c.period_start));
+      const freshDaysLeft = daysUntilNextPhase(freshDay, avgLen);
+      const recomputedForecast = stale.symptom_forecast
+        ? {
+            upcoming: stale.symptom_forecast.upcoming
+              .map(item => ({ ...item, days_away: item.likely_day - freshDay }))
+              .filter(item => item.days_away >= 0 && item.days_away <= 14),
+          }
+        : null;
+      return Response.json(withDefaults({
         ...stale,
         cycle_day: freshDay,
-        phase: computePhase(freshDay),
+        phase: computePhase(freshDay, avgLen),
         days_until_next_phase: freshDaysLeft,
+        symptom_forecast: recomputedForecast?.upcoming.length ? recomputedForecast : null,
         transition_briefing: {
           ...stale.transition_briefing,
           arriving_in_days: freshDaysLeft,
         },
-      }, noCache);
+      }), noCache);
     }
 
     return Response.json({ error: "insight_failed" }, { status: 500, ...noCache });
   }
 
-  // 5. Persist to predictions table — check first to guarantee at-most-one insert per user per day
+  // 5. Persist to predictions table — one row per user per day, overwritten if the
+  // cache was invalidated above (stale cycle data) so later loads today pick up this insight.
   try {
     const { data: existing } = await supabase
       .from("predictions")
@@ -178,6 +234,12 @@ export const GET = async (request: Request): Promise<Response> => {
         hormone_note: JSON.stringify(insight),
       });
       if (insertError) console.error("[cycle-insight] insert error:", insertError);
+    } else {
+      const { error: updateError } = await supabase
+        .from("predictions")
+        .update({ phase: insight.phase, hormone_note: JSON.stringify(insight) })
+        .eq("id", existing.id);
+      if (updateError) console.error("[cycle-insight] update error:", updateError);
     }
   } catch (err) {
     console.error("[cycle-insight] persist failed:", err);
