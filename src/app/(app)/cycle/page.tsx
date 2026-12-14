@@ -20,6 +20,7 @@ const SymptomForecastCard = dynamic(() => import("@/components/cycle/SymptomFore
 const ExerciseCard = dynamic(() => import("@/components/cycle/ExerciseCard"));
 const TransitionCard = dynamic(() => import("@/components/cycle/TransitionCard"));
 const LogPeriodFab = dynamic(() => import("@/components/cycle/LogPeriodFab"));
+const PhaseTipsCard = dynamic(() => import("@/components/dashboard/PhaseTipsCard"));
 
 const CyclePage = () => {
   const router = useRouter();
@@ -113,6 +114,7 @@ const CyclePage = () => {
         {!noData && (
           <>
             <HormoneCard insight={insight} loading={insightLoading} />
+            <PhaseTipsCard key={refresh} variant="full" />
             <SymptomForecastCard insight={insight} loading={insightLoading} />
             <ExerciseCard insight={insight} loading={insightLoading} />
             <TransitionCard insight={insight} loading={insightLoading} />

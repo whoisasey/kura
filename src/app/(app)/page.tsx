@@ -13,6 +13,7 @@ import { ACTIVITY_OPTIONS } from "@/types/training";
 import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
 import EnvBanner from "@/components/env/EnvBanner";
 import KuraLogo from "@/components/ui/KuraLogo";
+import PhaseTipsCard from "@/components/dashboard/PhaseTipsCard";
 import { createClient } from "@/lib/supabase/client";
 import { DEFAULT_FLEX_PLAN, getFlexPlan } from "@/lib/training/flexScheduleService";
 import { getActivitiesForEntry } from "@/lib/supabase/queries/journal";
@@ -308,6 +309,9 @@ const DashboardPage = () => {
           )}
         </CardContent>
       </Card>
+
+      {/* Phase tips */}
+      <PhaseTipsCard variant="glance" />
 
       {/* Recommendations */}
       {prediction && (
