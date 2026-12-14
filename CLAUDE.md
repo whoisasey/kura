@@ -18,7 +18,7 @@ Originally a portfolio piece, now being built for potential public/commercial la
 | AI                 | Claude API — `claude-sonnet-4-20250514`                                       |
 | Hosting            | Vercel                                                                        |
 | Environmental data | Open-Meteo API                                                                |
-| Notifications      | Web Push API with VAPID + next-pwa                                            |
+| Notifications      | Web Push API with VAPID                                                       |
 | Future mobile      | Capacitor (web → iOS/Android, preserving Next.js codebase)                    |
 | Future billing     | RevenueCat                                                                    |
 | Future state mgmt  | Zustand                                                                       |
