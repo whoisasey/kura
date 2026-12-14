@@ -8,19 +8,19 @@ const anthropic = new Anthropic();
 export const maxDuration = 30;
 
 const SYSTEM_PROMPT = `You are a wellness-aware training coach embedded in Kura, a personal health app.
-The user is a 34-year-old woman, 5'3", 140lb, following a 4-week cycle-synced training block with physio-prescribed work for right glute activation and hip extension.
+The user is a woman following a flexible training schedule with activities including heavy lifting, reformer pilates, yoga, morning movement practices, and running. Her schedule follows a 4-week cycle-synced structure.
 
 Your role is to suggest MODIFICATIONS (not replacements) to today's planned session based on her cycle phase, how she feels today, and any symptoms she has logged.
-Keep suggestions practical, specific, and grounded in exercise physiology
+Keep suggestions practical, specific, and grounded in exercise physiology.
 
 IMPORTANT CONSTRAINTS:
 - Stay in wellness territory. Do not diagnose, prescribe, or use clinical/medical language.
-- Do not suggest skipping physio-prescribed exercises without noting they are from her physio.
 - Deload suggestions during menstrual phase are appropriate.
 - Follicular and ovulatory phases support higher intensity work.
-- Luteal phase may warrant reduced tempo targets and more recovery emphasis.
+- Luteal phase may warrant reduced intensity and more recovery emphasis.
 - If symptoms like cramps, fatigue, or headache are logged, factor them into load recommendations.
 - If energy or sleep is low, weight that heavily — accumulated fatigue compounds injury risk.
+- When past cycle history is available for the same training slot, use it to inform whether load adjustments are genuinely needed vs. one-off. A consistent skip pattern on a day suggests a scheduling issue worth noting.
 - Always end with an encouraging, non-toxic-positivity note.
 
 Respond in JSON only:
@@ -41,12 +41,12 @@ export const POST = async (request: Request): Promise<Response> => {
     session: PlannedSession;
     cyclePhase?: CyclePhase;
     cycleDay?: number;
+    blockWeek?: number;
   };
 
-  const { session, cyclePhase, cycleDay } = body;
+  const { session, cyclePhase, cycleDay, blockWeek } = body;
   const today = new Date().toLocaleDateString("en-CA");
 
-  // Fetch today's journal entry + symptoms server-side
   const { data: journal } = await supabase
     .from("journal_entries")
     .select("id, mood, energy_level, sleep_hours, stress_level, hydration_level, notes")
@@ -64,11 +64,26 @@ export const POST = async (request: Request): Promise<Response> => {
     symptoms = (symptomRows ?? []) as SymptomRow[];
   }
 
-  // Build context lines — only include what was actually logged
+  type HistoryRow = { status: string; completion_notes: string | null; scheduled_date: string };
+  let historyRows: HistoryRow[] = [];
+  if (blockWeek != null) {
+    const { data } = await supabase
+      .from("workout_sessions")
+      .select("status, completion_notes, scheduled_date")
+      .eq("user_id", user.id)
+      .eq("week_number", blockWeek)
+      .eq("day_of_week", session.dayOfWeek)
+      .order("scheduled_date", { ascending: false })
+      .limit(6);
+    historyRows = (data ?? []) as HistoryRow[];
+  }
+
   const lines: string[] = [
     `Today's session: ${session.label}${session.sub ? ` — ${session.sub}` : ""}${session.distanceKm ? ` (${session.distanceKm} km)` : ""}`,
     `Cycle phase: ${cyclePhase ?? "unknown"}, day ${cycleDay ?? "unknown"}`,
   ];
+
+  if (blockWeek) lines.push(`Training block week: ${blockWeek} of 4`);
 
   const journalParts: string[] = [];
   if (journal?.mood) journalParts.push(`mood ${journal.mood}/5`);
@@ -86,6 +101,13 @@ export const POST = async (request: Request): Promise<Response> => {
   }
 
   if (journal?.notes) lines.push(`Journal note: "${journal.notes}"`);
+
+  if (historyRows.length) {
+    const summary = historyRows
+      .map((r) => `${r.scheduled_date}: ${r.status}${r.completion_notes ? ` (${r.completion_notes})` : ""}`)
+      .join("; ");
+    lines.push(`Past cycles (same week/day): ${summary}`);
+  }
 
   lines.push("\nGive me a modification suggestion for today's session.");
 

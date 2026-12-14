@@ -11,6 +11,14 @@ const anthropic = new Anthropic();
 
 const noCache = { headers: { "Cache-Control": "no-store" } };
 
+// The model sometimes omits list fields, which crashes the cards that read them.
+// Applied to cached rows too, since those were stored unchecked.
+const withDefaults = (i: CycleInsight): CycleInsight => ({
+  ...i,
+  hormone_note: { ...i.hormone_note, what_to_expect: i.hormone_note?.what_to_expect ?? [] },
+  transition_briefing: { ...i.transition_briefing, how_to_prepare: i.transition_briefing?.how_to_prepare ?? [] },
+});
+
 export const maxDuration = 60;
 
 export const GET = async (request: Request): Promise<Response> => {
@@ -36,7 +44,8 @@ export const GET = async (request: Request): Promise<Response> => {
     ]);
     if (cachedCycle) {
       const freshDay = computeCycleDay(cachedCycle.period_start, today);
-      const freshPhase = computePhase(freshDay);
+      const avgLen = computeAvgCycleInterval(cachedHistory.map(c => c.period_start));
+      const freshPhase = computePhase(freshDay, avgLen);
 
       // The cached insight's prose (hormone_note, what_to_expect, transition
       // briefing text, etc.) describes whatever phase/day was true when it was
@@ -45,7 +54,6 @@ export const GET = async (request: Request): Promise<Response> => {
       // cached text is stale — patching just the numeric fields would show a
       // correct header over a wrong narrative. Treat it as a cache miss instead.
       if (freshPhase === cached.phase && freshDay === cached.cycle_day) {
-        const avgLen = computeAvgCycleInterval(cachedHistory.map(c => c.period_start));
         const freshDaysLeft = daysUntilNextPhase(freshDay, avgLen);
         const recomputedForecast = cached.symptom_forecast
           ? {
@@ -54,7 +62,7 @@ export const GET = async (request: Request): Promise<Response> => {
                 .filter(item => item.days_away >= 0 && item.days_away <= 14),
             }
           : null;
-        return Response.json({
+        return Response.json(withDefaults({
           ...cached,
           cycle_day: freshDay,
           phase: freshPhase,
@@ -64,7 +72,7 @@ export const GET = async (request: Request): Promise<Response> => {
             ...cached.transition_briefing,
             arriving_in_days: freshDaysLeft,
           },
-        }, noCache);
+        }), noCache);
       }
       // Cached insight no longer matches the current cycle data — fall through to a fresh call
     }
@@ -111,11 +119,11 @@ export const GET = async (request: Request): Promise<Response> => {
     symptoms: Array<{ symptom: string; severity: number }>;
   }>;
   const cycleDay = computeCycleDay(latestCycle.period_start, today);
-  const phase = computePhase(cycleDay);
   const avgCycleLength = computeAvgCycleInterval(cycles.map(c => c.period_start));
+  const phase = computePhase(cycleDay, avgCycleLength);
   const daysLeft = daysUntilNextPhase(cycleDay, avgCycleLength);
   const tomorrowCycleDay = cycleDay + 1;
-  const tomorrowPhase = computePhase(tomorrowCycleDay);
+  const tomorrowPhase = computePhase(tomorrowCycleDay, avgCycleLength);
 
   // 4. Build prompt and call Claude
   const userMessage = buildCycleUserMessage({
@@ -163,7 +171,7 @@ export const GET = async (request: Request): Promise<Response> => {
       : null;
 
     // Ensure computed fields match server-side values
-    insight = {
+    insight = withDefaults({
       ...parsed,
       cycle_day: cycleDay,
       phase,
@@ -173,7 +181,7 @@ export const GET = async (request: Request): Promise<Response> => {
         ...parsed.transition_briefing,
         arriving_in_days: daysLeft,
       },
-    };
+    });
   } catch (err) {
     console.error("[cycle-insight] Claude call failed:", err);
 
@@ -190,17 +198,17 @@ export const GET = async (request: Request): Promise<Response> => {
               .filter(item => item.days_away >= 0 && item.days_away <= 14),
           }
         : null;
-      return Response.json({
+      return Response.json(withDefaults({
         ...stale,
         cycle_day: freshDay,
-        phase: computePhase(freshDay),
+        phase: computePhase(freshDay, avgLen),
         days_until_next_phase: freshDaysLeft,
         symptom_forecast: recomputedForecast?.upcoming.length ? recomputedForecast : null,
         transition_briefing: {
           ...stale.transition_briefing,
           arriving_in_days: freshDaysLeft,
         },
-      }, noCache);
+      }), noCache);
     }
 
     return Response.json({ error: "insight_failed" }, { status: 500, ...noCache });

@@ -1,6 +1,7 @@
 import type { Cycle } from "@/types/index";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeAvgCycleInterval } from "@/lib/cycle/phaseCalculator";
+import { mergeNotes } from "@/lib/cycle/mergeNotes";
 
 export const getLatestCycle = async (supabase: SupabaseClient, userId: string): Promise<Cycle | null> => {
   const { data } = await supabase
@@ -47,12 +48,28 @@ export const insertCycle = async (
     user_id: string;
     period_start: string;
     period_end?: string;
+    cycle_length?: number;
     phase?: string;
     flow_intensity?: string;
     notes?: string;
   }
 ): Promise<Cycle> => {
-  const { data: row, error } = await supabase.from("cycles").insert(data).select().single();
+  // Logging the same start date again updates that period instead of adding a duplicate row.
+  const { data: existing } = await supabase
+    .from("cycles")
+    .select("id, notes")
+    .eq("user_id", data.user_id)
+    .eq("period_start", data.period_start)
+    .limit(1)
+    .maybeSingle();
+
+  const write = existing
+    ? supabase
+        .from("cycles")
+        .update({ ...data, ...(data.notes ? { notes: mergeNotes(existing.notes, data.notes) } : {}) })
+        .eq("id", existing.id)
+    : supabase.from("cycles").insert(data);
+  const { data: row, error } = await write.select().single();
   if (error) throw new Error(error.message);
   return row as Cycle;
 };

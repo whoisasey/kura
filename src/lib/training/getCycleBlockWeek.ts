@@ -1,4 +1,4 @@
-import { FOLLICULAR_END_DAY } from "@/lib/cycle/phaseCalculator";
+import { getPhaseBoundaries } from "@/lib/cycle/phaseCalculator";
 
 export type BlockWeekNumber = 1 | 2 | 3 | 4;
 
@@ -74,12 +74,13 @@ export const getCycleBlockWeekInfo = (
 export const getBlockTransitionMessage = (
   cycleDay: number,
   weekInfo: CycleBlockWeekInfo,
-  today: string = new Date().toLocaleDateString("en-CA")
+  today: string = new Date().toLocaleDateString("en-CA"),
+  cycleLength: number = 28
 ): string | null => {
   if (cycleDay === 1) return "Period started — deload continues. Trim sets, drop to bodyweight, or swap sessions for rest.";
   if (weekInfo.weekNumber === 4 && weekInfo.weekStartDate === today) {
     return "Late luteal deload begins — easing load now supports recovery heading into your period.";
   }
-  if (cycleDay === FOLLICULAR_END_DAY + 1) return "Ovulatory window — good days to push PRs on lifts and runs.";
+  if (cycleDay === getPhaseBoundaries(cycleLength).follicularEnd + 1) return "Ovulatory window — good days to push PRs on lifts and runs.";
   return null;
 };

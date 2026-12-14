@@ -43,7 +43,7 @@ const HormoneCard = ({ insight, loading }: HormoneCardProps) => {
               {insight.hormone_note.whats_happening}
             </Typography>
 
-            {insight.hormone_note.what_to_expect.length > 0 && (
+            {(insight.hormone_note.what_to_expect?.length ?? 0) > 0 && (
               <Box>
                 <Typography
                   variant="caption"
