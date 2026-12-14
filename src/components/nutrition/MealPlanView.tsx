@@ -9,6 +9,7 @@ import {
   startOfWeek,
   type Servings,
 } from "@/lib/nutrition/phaseMealPlan";
+import { getRecipeIdeas, getWeekPhases, NEED_LABELS } from "@/lib/nutrition/recipeIdeas";
 import { computeAvgCycleInterval, computePredictedNextPeriod } from "@/lib/cycle/phaseCalculator";
 import { useEffect, useState } from "react";
 
@@ -183,6 +184,36 @@ const MealPlanView = ({ userId }: { userId: string }) => {
           Also for these two weeks: skip alcohol the week before, get to bed earlier, and swap some hard sessions for
           walks or mobility.
         </Typography>
+      )}
+
+      {weekOffset === 1 && (
+        <Paper variant="outlined" sx={{ p: 1.5 }}>
+          <Typography variant="subtitle2">New recipes to try</Typography>
+          <Typography variant="caption" color="text.secondary">
+            For next week:{" "}
+            {getWeekPhases(days)
+              .map((p) => `${p.label} (${p.days} ${p.days === 1 ? "day" : "days"})`)
+              .join(", ")}
+          </Typography>
+          {getRecipeIdeas(days, recipes).map((idea) => (
+            <Box key={idea.name} sx={{ mt: 2 }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {idea.name}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                Serves 4: {idea.ingredients}
+              </Typography>
+              <Typography variant="body2" sx={{ mt: 0.25 }}>
+                {idea.steps}
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
+                {idea.covers.map((n) => (
+                  <Chip key={n} size="small" variant="outlined" label={NEED_LABELS[n]} />
+                ))}
+              </Box>
+            </Box>
+          ))}
+        </Paper>
       )}
     </Box>
   );
