@@ -48,6 +48,7 @@ import ArrowForwardIosRoundedIcon from "@mui/icons-material/ArrowForwardIosRound
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
+import MealPlanView from "@/components/nutrition/MealPlanView";
 import { SelectChangeEvent } from "@mui/material/Select";
 import { createClient } from "@/lib/supabase/client";
 import { getOrCreateEntryForDate } from "@/lib/supabase/queries/journal";
@@ -170,6 +171,7 @@ const NutritionPage = () => {
   const [recipeCarbs, setRecipeCarbs] = useState("");
   const [recipeFat, setRecipeFat] = useState("");
   const [recipeSaving, setRecipeSaving] = useState(false);
+  const [recipeError, setRecipeError] = useState<string | null>(null);
 
   const [batchIngredients, setBatchIngredients] = useState<BatchIngredient[]>([emptyIngredient()]);
   const [batchCookedWeight, setBatchCookedWeight] = useState("");
@@ -511,6 +513,7 @@ const NutritionPage = () => {
 
   const handleCloseRecipeDialog = () => {
     setRecipeOpen(false);
+    setRecipeError(null);
     setRecipeName("");
     setRecipeDescription("");
     setRecipeDescGenerating(false);
@@ -554,6 +557,7 @@ const NutritionPage = () => {
   const handleSaveRecipe = async () => {
     if (!userId || !recipeName.trim()) return;
     setRecipeSaving(true);
+    setRecipeError(null);
 
     const wt = recipeWeightG ? parseFloat(recipeWeightG) : null;
     const cal = recipeKcal ? parseInt(recipeKcal) : null;
@@ -581,9 +585,14 @@ const NutritionPage = () => {
         : {}),
     });
 
-    if (item) setLibrary((prev) => [...prev, item]);
-
     setRecipeSaving(false);
+    // Keep the form open on failure so nothing typed is lost.
+    if (!item) {
+      setRecipeError("Couldn't save this recipe. Your entries are still here.");
+      return;
+    }
+
+    setLibrary((prev) => [...prev, item]);
     handleCloseRecipeDialog();
   };
 
@@ -605,7 +614,10 @@ const NutritionPage = () => {
         <Tab label="Today" />
         <Tab label="Library" />
         <Tab label="Recipes" />
+        <Tab label="Plan" />
       </Tabs>
+
+      {tab === 3 && userId && <MealPlanView userId={userId} />}
 
       {tab === 0 && (
         <Box sx={{ px: 2, pt: 2 }}>
@@ -1563,7 +1575,12 @@ const NutritionPage = () => {
               </AccordionDetails>
             </Accordion>
           </Box>
-          <Box sx={{ display: "flex", gap: 1, mt: 2.5, justifyContent: "flex-end" }}>
+          {recipeError && (
+              <Typography variant="caption" color="error">
+                {recipeError}
+              </Typography>
+            )}
+            <Box sx={{ display: "flex", gap: 1, mt: 2.5, justifyContent: "flex-end" }}>
             <Button onClick={handleCloseRecipeDialog}>Cancel</Button>
             <Button
               variant="contained"
