@@ -36,7 +36,6 @@ import ArrowBackIosNewRoundedIcon from "@mui/icons-material/ArrowBackIosNewRound
 import ArrowForwardIosRoundedIcon from "@mui/icons-material/ArrowForwardIosRounded";
 import AutoAwesomeRoundedIcon from "@mui/icons-material/AutoAwesomeRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import SessionOutcomeLogger from "@/components/training/SessionOutcomeLogger";
 import type { CyclePhase } from "@/types/training";
 import { createClient } from "@/lib/supabase/client";
@@ -61,7 +60,6 @@ const buildSession = (day: FlexDay): PlannedSession => {
 interface DayCardProps {
   day: FlexDay;
   isToday: boolean;
-  isSunday: boolean;
   cyclePhase?: CyclePhase;
   cycleDay?: number;
   blockWeek: 1 | 2 | 3 | 4;
@@ -74,7 +72,6 @@ interface DayCardProps {
 const DayCard = ({
   day,
   isToday,
-  isSunday,
   cyclePhase,
   cycleDay,
   blockWeek,
@@ -107,9 +104,6 @@ const DayCard = ({
             sx={{ fontSize: "0.65rem", height: 18, bgcolor: "primary.main", color: "background.paper" }}
           />
         )}
-        {isSunday && (
-          <LockRoundedIcon sx={{ fontSize: 14, color: "text.disabled", ml: 0.25 }} />
-        )}
       </Stack>
 
       {day.activities.length > 0 && (
@@ -122,7 +116,7 @@ const DayCard = ({
                 key={actType}
                 label={opt.label}
                 size="small"
-                onDelete={isSunday ? undefined : () => onRemoveActivity(day.dayOfWeek, actType)}
+                onDelete={() => onRemoveActivity(day.dayOfWeek, actType)}
                 deleteIcon={<CloseRoundedIcon sx={{ fontSize: "14px !important" }} />}
                 sx={{
                   fontSize: "0.75rem",
@@ -138,55 +132,51 @@ const DayCard = ({
         </Stack>
       )}
 
-      {!isSunday && (
-        <>
-          {isPickerOpen ? (
-            <Stack direction="row" flexWrap="wrap" gap={0.75} mt={day.activities.length > 0 ? 0 : 0.5}>
-              {ACTIVITY_OPTIONS.map((opt) => {
-                const already = day.activities.includes(opt.type);
-                return (
-                  <Chip
-                    key={opt.type}
-                    label={opt.label}
-                    size="small"
-                    variant="outlined"
-                    onClick={already ? undefined : () => onAddActivity(day.dayOfWeek, opt.type)}
-                    sx={{
-                      fontSize: "0.75rem",
-                      cursor: already ? "default" : "pointer",
-                      opacity: already ? 0.4 : 1,
-                      borderColor: opt.color,
-                      color: opt.color,
-                    }}
-                  />
-                );
-              })}
-              <IconButton
+      {isPickerOpen ? (
+        <Stack direction="row" flexWrap="wrap" gap={0.75} mt={day.activities.length > 0 ? 0 : 0.5}>
+          {ACTIVITY_OPTIONS.map((opt) => {
+            const already = day.activities.includes(opt.type);
+            return (
+              <Chip
+                key={opt.type}
+                label={opt.label}
                 size="small"
-                onClick={() => onTogglePicker(day.dayOfWeek)}
-                sx={{ color: "text.disabled", p: 0.25 }}
-              >
-                <CloseRoundedIcon fontSize="small" />
-              </IconButton>
-            </Stack>
-          ) : (
-            <Button
-              size="small"
-              startIcon={<AddRoundedIcon fontSize="small" />}
-              onClick={() => onTogglePicker(day.dayOfWeek)}
-              sx={{
-                textTransform: "none",
-                fontSize: "0.75rem",
-                color: "text.secondary",
-                p: 0,
-                minWidth: 0,
-                "&:hover": { bgcolor: "transparent", color: "text.primary" },
-              }}
-            >
-              Add
-            </Button>
-          )}
-        </>
+                variant="outlined"
+                onClick={already ? undefined : () => onAddActivity(day.dayOfWeek, opt.type)}
+                sx={{
+                  fontSize: "0.75rem",
+                  cursor: already ? "default" : "pointer",
+                  opacity: already ? 0.4 : 1,
+                  borderColor: opt.color,
+                  color: opt.color,
+                }}
+              />
+            );
+          })}
+          <IconButton
+            size="small"
+            onClick={() => onTogglePicker(day.dayOfWeek)}
+            sx={{ color: "text.disabled", p: 0.25 }}
+          >
+            <CloseRoundedIcon fontSize="small" />
+          </IconButton>
+        </Stack>
+      ) : (
+        <Button
+          size="small"
+          startIcon={<AddRoundedIcon fontSize="small" />}
+          onClick={() => onTogglePicker(day.dayOfWeek)}
+          sx={{
+            textTransform: "none",
+            fontSize: "0.75rem",
+            color: "text.secondary",
+            p: 0,
+            minWidth: 0,
+            "&:hover": { bgcolor: "transparent", color: "text.primary" },
+          }}
+        >
+          Add
+        </Button>
       )}
 
       {isToday && (
@@ -429,14 +419,13 @@ const TrainingPage = () => {
         {DISPLAY_ORDER.map((dow) => {
           const day = viewWeekData?.days.find((d) => d.dayOfWeek === dow) ?? {
             dayOfWeek: dow,
-            activities: dow === 0 ? (["heavy"] as ActivityType[]) : [],
+            activities: [] as ActivityType[],
           };
           return (
             <DayCard
               key={dow}
               day={day}
               isToday={isViewingCurrentWeek && dow === todayDow}
-              isSunday={dow === 0}
               cyclePhase={cyclePhase}
               cycleDay={cycleDay}
               blockWeek={viewWeek}

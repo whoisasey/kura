@@ -42,7 +42,7 @@ export interface AISuggestion {
   reasoning: string;
 }
 
-export type ActivityType = "heavy" | "pilates" | "yoga" | "morning_practice" | "run";
+export type ActivityType = "heavy" | "pilates" | "mat_pilates" | "yoga" | "morning_practice" | "run";
 
 export interface ActivityOption {
   type: ActivityType;
@@ -53,6 +53,7 @@ export interface ActivityOption {
 export const ACTIVITY_OPTIONS: ActivityOption[] = [
   { type: "heavy", label: "Heavy lift", color: "secondary.dark" },
   { type: "pilates", label: "Reformer pilates", color: "warning.dark" },
+  { type: "mat_pilates", label: "Mat pilates", color: "warning.light" },
   { type: "yoga", label: "Yoga", color: "success.light" },
   { type: "morning_practice", label: "Morning yoga/pilates", color: "success.main" },
   { type: "run", label: "Running", color: "primary.main" },
